@@ -1,7 +1,7 @@
 {
   "name": "@sumirati/mcp-github",
-  "version": "2.2.0",
-  "description": "Model Context Protocol (MCP) server for GitHub REST API using 5-Tool Hybrid Architecture",
+  "version": "2.3.0",
+  "description": "Model Context Protocol (MCP) server for GitHub REST API using 6-Tool Hybrid Architecture",
   "main": "index.js",
   "type": "module",
   "bin": {

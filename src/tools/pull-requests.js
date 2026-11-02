@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { zodToJsonSchema, RepoParamsSchema, normalizeRepoParams } from "../schemas.js";
 import { githubRequest } from "../client.js";
-import { summarizePullRequest, sliceDiff, summarizePullRequestReview, filterLockfileDiff } from "../helpers.js";
+import { summarizePullRequest, sliceDiff, summarizePullRequestReview, filterLockfileDiff, filterFields } from "../helpers.js";
 
 export const ListPullRequestsSchema = RepoParamsSchema.extend({
   state: z.enum(["open", "closed", "all"]).optional().default("open").describe("Filter by PR state: 'open' (default), 'closed', or 'all'"),
@@ -11,16 +11,19 @@ export const ListPullRequestsSchema = RepoParamsSchema.extend({
   direction: z.enum(["asc", "desc"]).optional().default("desc").describe("Sort direction: 'asc' or 'desc' (default: 'desc')"),
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of pull requests per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return (e.g. ['number', 'title', 'state', 'head', 'base'])"),
 });
 
 export const GetPullRequestSchema = RepoParamsSchema.extend({
   pull_number: z.number().describe("The pull request number (e.g. 42)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return"),
 });
 
 export const GetPullRequestDiffSchema = RepoParamsSchema.extend({
   pull_number: z.number().describe("The pull request number to fetch unified diff for (e.g. 42)"),
   max_lines: z.number().optional().default(400).describe("Maximum diff lines to return to preserve token context (default: 400)"),
   ignore_lockfiles: z.boolean().optional().default(true).describe("If true, automatically collapses diffs for lockfiles and minified assets (default: true)"),
+  include_lockfiles: z.boolean().optional().describe("If true, includes full diffs for lockfiles (shorthand for ignore_lockfiles: false)"),
 });
 
 export const CreatePullRequestSchema = RepoParamsSchema.extend({
@@ -177,6 +180,11 @@ export const pullRequestHandlers = {
     const res = await githubRequest(`/repos/${owner}/${repo}/pulls?${q.toString()}`);
     const rawItems = Array.isArray(res) ? res : res.items || [];
     const items = rawItems.map((pr) => summarizePullRequest(pr, true));
+    if (parsed.fields && parsed.fields.length > 0) {
+      const filtered = filterFields(items, parsed.fields);
+      filtered._fields = parsed.fields;
+      return res.pagination ? { pagination: res.pagination, pull_requests: filtered } : filtered;
+    }
     return res.pagination ? { pagination: res.pagination, pull_requests: items } : items;
   },
 
@@ -184,7 +192,11 @@ export const pullRequestHandlers = {
     const { owner, repo } = normalizeRepoParams(args);
     const parsed = GetPullRequestSchema.parse(args);
     const res = await githubRequest(`/repos/${owner}/${repo}/pulls/${parsed.pull_number}`);
-    return summarizePullRequest(res, false);
+    const summarized = summarizePullRequest(res, false);
+    if (parsed.fields && parsed.fields.length > 0) {
+      return filterFields(summarized, parsed.fields);
+    }
+    return summarized;
   },
 
   get_pull_request_diff: async (args) => {
@@ -199,7 +211,8 @@ export const pullRequestHandlers = {
       },
       "text"
     );
-    const processedDiff = parsed.ignore_lockfiles !== false ? filterLockfileDiff(diffRaw) : diffRaw;
+    const shouldCollapse = parsed.include_lockfiles === true ? false : parsed.ignore_lockfiles !== false;
+    const processedDiff = shouldCollapse ? filterLockfileDiff(diffRaw) : diffRaw;
     return {
       pull_number: parsed.pull_number,
       diff: sliceDiff(processedDiff, parsed.max_lines),

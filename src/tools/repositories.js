@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { zodToJsonSchema, RepoParamsSchema, normalizeRepoParams } from "../schemas.js";
 import { githubRequest } from "../client.js";
-import { summarizeRepository, summarizeBranch, extractSymbolOutline } from "../helpers.js";
+import { summarizeRepository, summarizeBranch, extractSymbolOutline, filterFields } from "../helpers.js";
 
 // Schemas
 export const SearchRepositoriesSchema = z.object({
@@ -10,9 +10,11 @@ export const SearchRepositoriesSchema = z.object({
   order: z.enum(["asc", "desc"]).optional().default("desc").describe("Sort direction: 'asc' or 'desc' (default: 'desc')"),
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of results per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return (e.g. ['name', 'full_name', 'default_branch', 'html_url'])"),
 });
 
 export const GetRepositorySchema = RepoParamsSchema.extend({
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return"),
   format: z.enum(["json", "markdown"]).optional().default("markdown").describe("Output format: 'markdown' (default) or 'json'"),
 });
 
@@ -20,8 +22,10 @@ export const CreateRepositorySchema = z.object({
   name: z.string().describe("Repository name (alphanumeric with hyphens/dots, e.g. 'my-api-server')"),
   description: z.string().optional().describe("Short project description"),
   private: z.boolean().optional().default(false).describe("Whether the repository visibility is private (true) or public (false, default)"),
-  auto_init: z.boolean().optional().default(true).describe("Initialize repository with an initial commit containing a README (default: true)"),
+  auto_init: z.boolean().optional().default(true).describe("Initialize repository with an initial commit containing a README (default: true; set false when importing)"),
   org: z.string().optional().describe("Optional target organization name. If omitted, creates under the authenticated user account"),
+  import_url: z.string().url().optional().describe("Optional remote repository URL to import/clone into this newly created repository (e.g. from an external git server)"),
+  import_vcs: z.enum(["git", "subversion", "mercurial", "tfvc"]).optional().default("git").describe("VCS type for import (default: 'git')"),
 });
 
 export const GetFileContentsSchema = RepoParamsSchema.extend({
@@ -157,16 +161,27 @@ export const repositoryHandlers = {
     });
     if (parsed.sort) q.set("sort", parsed.sort);
     const res = await githubRequest(`/search/repositories?${q.toString()}`);
+    const items = (res.items || []).map(summarizeRepository);
+    if (parsed.fields && parsed.fields.length > 0) {
+      const filtered = filterFields(items, parsed.fields);
+      filtered._fields = parsed.fields;
+      return { total_count: res.total_count, items: filtered };
+    }
     return {
       total_count: res.total_count,
-      items: (res.items || []).map(summarizeRepository),
+      items,
     };
   },
 
   get_repository: async (args) => {
     const { owner, repo } = normalizeRepoParams(args);
+    const parsed = GetRepositorySchema.parse(args);
     const res = await githubRequest(`/repos/${owner}/${repo}`);
-    return summarizeRepository(res);
+    const summarized = summarizeRepository(res);
+    if (parsed.fields && parsed.fields.length > 0) {
+      return filterFields(summarized, parsed.fields);
+    }
+    return summarized;
   },
 
   create_repository: async (args) => {
@@ -175,14 +190,37 @@ export const repositoryHandlers = {
       name: parsed.name,
       description: parsed.description,
       private: parsed.private,
-      auto_init: parsed.auto_init,
+      auto_init: parsed.import_url ? false : parsed.auto_init,
     };
     const endpoint = parsed.org ? `/orgs/${parsed.org}/repos` : "/user/repos";
     const res = await githubRequest(endpoint, {
       method: "POST",
       body: JSON.stringify(body),
     });
-    return summarizeRepository(res);
+    const repoSummary = summarizeRepository(res);
+
+    if (parsed.import_url) {
+      try {
+        const targetOwner = res.owner?.login || parsed.org;
+        const importBody = {
+          vcs_url: parsed.import_url,
+          vcs: parsed.import_vcs || "git",
+        };
+        const importRes = await githubRequest(`/repos/${targetOwner}/${res.name}/import`, {
+          method: "PUT",
+          body: JSON.stringify(importBody),
+        });
+        repoSummary.import_status = {
+          status: importRes.status,
+          url: importRes.url,
+          vcs_url: importRes.vcs_url,
+        };
+      } catch (importErr) {
+        repoSummary.import_error = importErr.message;
+      }
+    }
+
+    return repoSummary;
   },
 
   get_file_contents: async (args) => {

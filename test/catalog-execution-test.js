@@ -9,7 +9,7 @@ import {
   makeGitHubFileContentsResponse,
 } from "./fixtures/github-api-v3-fixtures.js";
 
-console.log("--- Starting 100% Catalog Execution & Token Benchmark Audit (83 GitHub Actions) ---");
+console.log("--- Starting 100% Catalog Execution & Token Benchmark Audit (85 GitHub Actions) ---");
 
 // Track raw responses served by mock fetch for token benchmarking
 const rawPayloadTokens = new Map();
@@ -409,6 +409,18 @@ globalThis.fetch = async (url, options = {}) => {
     return new Response(JSON.stringify(raw), { status: 200, headers: { "content-type": "application/json" } });
   }
 
+  if (u.includes("/search/issues")) {
+    const raw = { total_count: 1, items: makeGitHubIssuesList(1) };
+    rawPayloadTokens.set(u, countTokens(raw));
+    return new Response(JSON.stringify(raw), { status: 200, headers: { "content-type": "application/json" } });
+  }
+
+  if (u.includes("/issues/comments/")) {
+    const raw = { id: 301, user: makeGitHubUser("octocat", 1), body: "Issue comment", created_at: "2026-10-16T08:00:00Z", updated_at: "2026-10-16T08:00:00Z", html_url: "https://github.com/octocat/Hello-World/issues/101#issuecomment-301" };
+    rawPayloadTokens.set(u, countTokens(raw));
+    return new Response(JSON.stringify(raw), { status: 200, headers: { "content-type": "application/json" } });
+  }
+
   if (u.includes("/user/orgs")) {
     const raw = [{ id: 99, login: "github", description: "GitHub Organization" }];
     rawPayloadTokens.set(u, countTokens(raw));
@@ -464,12 +476,14 @@ export const VALID_ACTION_ARGS = {
   list_pull_request_reviews: { owner: "octocat", repo: "Hello-World", pull_number: 51 },
   create_pull_request_review: { owner: "octocat", repo: "Hello-World", pull_number: 51, event: "APPROVE", body: "Looks good" },
 
-  // 4. Issues (8)
+  // 4. Issues (10)
   list_issues: { owner: "octocat", repo: "Hello-World" },
   get_issue: { owner: "octocat", repo: "Hello-World", issue_number: 101 },
+  search_issues: { q: "is:open", owner: "octocat", repo: "Hello-World" },
   create_issue: { owner: "octocat", repo: "Hello-World", title: "New Issue" },
   update_issue: { owner: "octocat", repo: "Hello-World", issue_number: 101, state: "closed" },
   list_issue_comments: { owner: "octocat", repo: "Hello-World", issue_number: 101 },
+  get_issue_comment: { owner: "octocat", repo: "Hello-World", comment_id: 301 },
   create_issue_comment: { owner: "octocat", repo: "Hello-World", issue_number: 101, body: "Triage note" },
   list_labels: { owner: "octocat", repo: "Hello-World" },
   create_label: { owner: "octocat", repo: "Hello-World", name: "triage", color: "ffffff" },
@@ -550,8 +564,8 @@ let totalMdTokens = 0;
 try {
   assert.strictEqual(
     Object.keys(VALID_ACTION_ARGS).length,
-    83,
-    `VALID_ACTION_ARGS must contain exactly 83 actions, got ${Object.keys(VALID_ACTION_ARGS).length}`
+    85,
+    `VALID_ACTION_ARGS must contain exactly 85 actions, got ${Object.keys(VALID_ACTION_ARGS).length}`
   );
 
   for (const [actionName, actionMeta] of ACTION_CATALOG) {
@@ -603,7 +617,7 @@ try {
     });
   }
 
-  console.log(`[PASS] Successfully executed all 83 catalog actions end-to-end with zero errors!\n`);
+  console.log(`[PASS] Successfully executed all 85 catalog actions end-to-end with zero errors!\n`);
 
   // Print domain summary benchmark table
   console.log("=================== TOKEN ECONOMY BENCHMARK ACROSS 13 DOMAINS ===================");
@@ -620,7 +634,7 @@ try {
   const overallSavings = (((totalRawTokens - totalMdTokens) / totalRawTokens) * 100).toFixed(1);
   console.log("----------------------------------------------------------------------------------");
   console.log(
-    `| **TOTAL (All 83 Actions)** | **83** | **${totalRawTokens} tokens** | **${totalJsonTokens} tokens** | **${totalMdTokens} tokens** | **${overallSavings}%** |`
+    `| **TOTAL (All 85 Actions)** | **85** | **${totalRawTokens} tokens** | **${totalJsonTokens} tokens** | **${totalMdTokens} tokens** | **${overallSavings}%** |`
   );
   console.log("==================================================================================\n");
 

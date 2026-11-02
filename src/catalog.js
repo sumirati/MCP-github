@@ -103,6 +103,57 @@ const DOMAIN_ALIASES = {
   team: "user",
 };
 
+export const ACTION_ALIASES = {
+  // Issues & Comments
+  search_issue: "search_issues",
+  search_prs: "search_issues",
+  search_pull_requests: "search_issues",
+  find_issues: "search_issues",
+  get_issue_comments: "list_issue_comments",
+  get_comments: "list_issue_comments",
+  add_issue_comment: "create_issue_comment",
+  post_issue_comment: "create_issue_comment",
+  comment_issue: "create_issue_comment",
+
+  // Pull Requests
+  get_pr: "get_pull_request",
+  get_mr: "get_pull_request",
+  list_prs: "list_pull_requests",
+  list_mrs: "list_pull_requests",
+  create_pr: "create_pull_request",
+  create_mr: "create_pull_request",
+  merge_pr: "merge_pull_request",
+  merge_mr: "merge_pull_request",
+  get_pr_diff: "get_pull_request_diff",
+  get_mr_diff: "get_pull_request_diff",
+
+  // Repositories & Commits
+  create_repo: "create_repository",
+  create_project: "create_repository",
+  get_repo: "get_repository",
+  get_project: "get_repository",
+  list_repos: "list_accessible_repositories",
+  list_projects: "list_accessible_repositories",
+  get_commits: "list_commits",
+  get_branches: "list_branches",
+  get_tags: "list_tags",
+
+  // Actions & CI
+  get_job_trace: "get_job_logs",
+  get_job_log: "get_job_logs",
+  get_workflow_logs: "get_job_logs",
+  run_workflow: "trigger_workflow",
+  trigger_pipeline: "trigger_workflow",
+  run_pipeline: "trigger_workflow",
+  list_pipeline_runs: "list_workflow_runs",
+  cancel_pipeline: "cancel_workflow_run",
+  rerun_pipeline: "rerun_workflow",
+
+  // Releases
+  get_latest_release: "get_release",
+  publish_release: "create_release",
+};
+
 /**
  * Normalizes parameter schema into a token-efficient summary format.
  */
@@ -137,7 +188,19 @@ function formatCompactParamSignature(parameters) {
 
 function formatActionsAsMarkdown(result) {
   if (result.message) {
-    let md = `## GitHub Action Catalog\n\n${result.message}\n\n### Available Domains\n\n`;
+    let md = `## GitHub Action Catalog\n\n${result.message}\n\n`;
+    if (result.fast_path_actions && Array.isArray(result.fast_path_actions)) {
+      md += `### Fast-Path Daily Driver Actions (Invoke directly via github_execute_action)\n\n`;
+      md += `| Action | Domain | Parameters (\`*\` = required) | Description |\n`;
+      md += `| :--- | :--- | :--- | :--- |\n`;
+      for (const a of result.fast_path_actions) {
+        const paramsSig = formatCompactParamSignature(a.parameters);
+        const desc = (a.description || "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+        md += `| \`${a.action}\` | ${a.domain} | ${paramsSig} | ${desc} |\n`;
+      }
+      md += `\n`;
+    }
+    md += `### Available Domains\n\n`;
     for (const [d, count] of Object.entries(result.available_domains || {})) {
       md += `- **${d}**: ${count} actions\n`;
     }
@@ -180,23 +243,50 @@ export function findActions(queryOrOpts = "", domain = "", format = "markdown") 
     });
   }
 
-  // If no filters were provided, return catalog domain breakdown to avoid dumping thousands of tokens
+  // If no filters were provided, return curated top daily drivers directly to eliminate 1-turn discovery tax
   if (!query && !targetDomainStr) {
+    const TOP_DAILY_DRIVERS = [
+      "list_issues",
+      "get_issue",
+      "search_issues",
+      "create_issue_comment",
+      "list_pull_requests",
+      "get_pull_request",
+      "get_pull_request_diff",
+      "create_pull_request",
+      "list_commits",
+      "get_commit",
+      "get_file_contents",
+      "get_repository",
+      "get_job_logs",
+      "list_workflow_runs",
+      "get_release",
+      "list_releases",
+    ];
+    const topMatches = TOP_DAILY_DRIVERS.map((name) => ACTION_CATALOG.get(name))
+      .filter(Boolean)
+      .map((a) => ({
+        action: a.name,
+        domain: a.domain,
+        mutating: a.mutating,
+        description: a.description,
+        parameters: extractParameterSummary(a.inputSchema),
+      }));
+
     const domainCounts = {};
     for (const a of Array.from(ACTION_CATALOG.values())) {
       domainCounts[a.domain] = (domainCounts[a.domain] || 0) + 1;
     }
-    const overview = {
-      message: `GitHub Action Catalog contains ${ACTION_CATALOG.size} actions across ${Object.keys(domainCounts).length} domains. Query by domain or search keyword to retrieve parameter schemas.`,
+
+    const curatedResult = {
+      message: `GitHub Action Catalog (${ACTION_CATALOG.size} actions across ${Object.keys(domainCounts).length} domains). Below are the top ${topMatches.length} daily driver action signatures. For domain-specific actions, pass domain (e.g. 'collaborators', 'webhooks', 'variables') or a keyword query.`,
+      total_matches: ACTION_CATALOG.size,
+      returned_actions: topMatches.length,
+      actions: topMatches,
+      fast_path_actions: topMatches,
       available_domains: domainCounts,
-      daily_driver_eager_tools: [
-        "get_file_contents (owner, repo, path, [ref])",
-        "get_repository (owner, repo)",
-        "get_commit (owner, repo, ref, [path], [max_diff_lines])",
-      ],
-      usage_hint: "Call github_find_actions(query: 'pull request') or github_find_actions(domain: 'issues') to inspect parameter signatures.",
     };
-    return outputFormat === "markdown" ? formatActionsAsMarkdown(overview) : overview;
+    return outputFormat === "markdown" ? formatActionsAsMarkdown(curatedResult) : curatedResult;
   }
 
   // Cap results at 15 matches with full schemas to preserve token budget
@@ -222,7 +312,8 @@ export function findActions(queryOrOpts = "", domain = "", format = "markdown") 
  * Dispatches action execution with safety guards and output compression.
  */
 export async function executeAction(actionName, params = {}, options = {}) {
-  const actionDef = ACTION_CATALOG.get(actionName);
+  const resolvedName = ACTION_ALIASES[actionName] || actionName;
+  const actionDef = ACTION_CATALOG.get(resolvedName);
   if (!actionDef) {
     const available = Array.from(ACTION_CATALOG.keys())
       .filter((k) => k.includes(actionName) || actionName.includes(k.split("_")[0]))
@@ -243,7 +334,7 @@ export async function executeAction(actionName, params = {}, options = {}) {
   const defaultFormat = process.env.MCP_OUTPUT_FORMAT === "json" ? "json" : "markdown";
   const requestedFormat = (typeof options === "string" ? options : options?.format) || (params && params.format) || defaultFormat;
   if (requestedFormat === "markdown") {
-    return jsonToMarkdown(finalResult, actionName);
+    return jsonToMarkdown(finalResult, resolvedName);
   }
   return finalResult;
 }

@@ -330,6 +330,7 @@ export function summarizePullRequestReview(r) {
 
 export const LOCKFILES = new Set([
   "package-lock.json",
+  "npm-shrinkwrap.json",
   "yarn.lock",
   "pnpm-lock.yaml",
   "cargo.lock",
@@ -340,6 +341,7 @@ export const LOCKFILES = new Set([
   "mix.lock",
   "podfile.lock",
   "bun.lockb",
+  "bun.lock",
   "flake.lock",
   "pipfile.lock",
 ]);
@@ -490,6 +492,38 @@ export function summarizeArtifact(a) {
     created_at: a.created_at,
     expires_at: a.expires_at,
   };
+}
+
+export function filterFields(obj, fields) {
+  if (!obj || !fields || !Array.isArray(fields) || fields.length === 0) return obj;
+  if (Array.isArray(obj)) {
+    return obj.map((item) => filterFields(item, fields));
+  }
+  if (typeof obj !== "object") return obj;
+
+  const result = {};
+  for (const field of fields) {
+    if (field in obj) {
+      result[field] = obj[field];
+    }
+  }
+  return result;
+}
+
+export function formatFieldsMarkdown(items, fields) {
+  const arr = Array.isArray(items) ? items : items?.items || [];
+  if (!arr || arr.length === 0) return "_No items found._";
+  const cols = fields.map((f) => ({
+    header: f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, " "),
+    get: (item) => {
+      const val = item[f];
+      if (typeof val === "object" && val !== null) {
+        return JSON.stringify(val);
+      }
+      return val !== null && val !== undefined && val !== "" ? val : "-";
+    },
+  }));
+  return renderMarkdownTable(arr, cols);
 }
 
 /**
@@ -698,8 +732,20 @@ export function formatCommitDetailsMarkdown(c) {
   return md;
 }
 
+export function formatJobLogsMarkdown(data) {
+  if (!data) return "_No logs available._";
+  let md = `### CI Job Logs (Job #${data.job_id}${data.job_name ? ` - ${data.job_name}` : ""})\n\n`;
+  if (data.logs) {
+    md += `\`\`\`text\n${data.logs}\n\`\`\`\n`;
+  } else {
+    md += "_No logs returned._\n";
+  }
+  return md;
+}
+
 export const ACTION_FORMATTERS = {
   list_issues: formatIssuesMarkdown,
+  search_issues: formatIssuesMarkdown,
   list_pull_requests: formatPullRequestsMarkdown,
   list_workflow_runs: formatWorkflowRunsMarkdown,
   list_workflows: formatWorkflowsMarkdown,
@@ -714,6 +760,7 @@ export const ACTION_FORMATTERS = {
   get_repository: formatRepositoryMarkdown,
   get_file_contents: formatFileContentsMarkdown,
   get_commit: formatCommitDetailsMarkdown,
+  get_job_logs: formatJobLogsMarkdown,
 };
 
 /**
@@ -722,6 +769,11 @@ export const ACTION_FORMATTERS = {
 export function jsonToMarkdown(data, actionName) {
   if (data === null || data === undefined) return "";
   if (typeof data !== "object") return String(data);
+
+  // 0. Explicit selective field projection
+  if (data._fields && Array.isArray(data._fields) && data._fields.length > 0) {
+    return formatFieldsMarkdown(data.items || data, data._fields);
+  }
 
   // 1. Dispatch directly by actionName if registered
   if (actionName && ACTION_FORMATTERS[actionName]) {

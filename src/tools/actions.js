@@ -34,7 +34,9 @@ export const ListWorkflowRunJobsSchema = RepoParamsSchema.extend({
 });
 
 export const GetJobLogsSchema = RepoParamsSchema.extend({
-  job_id: z.number().describe("Unique numeric identifier of the job"),
+  job_id: z.number().optional().describe("Unique numeric identifier of the job (optional if run_id is provided)"),
+  run_id: z.number().optional().describe("Workflow run ID: auto-resolves the failing job and extracts its trace log in 1 turn without requiring a prior list_jobs call"),
+  workflow_run_id: z.number().optional().describe("Alias for run_id"),
   tail_lines: z.number().optional().default(200).describe("Number of trailing log lines to return to preserve LLM token context (default: 200)"),
   strip_ansi: z.boolean().optional().default(true).describe("Strip ANSI color/escape sequences from build logs to eliminate token overhead (default: true)"),
   smart_failure: z.boolean().optional().default(true).describe("Scan for failure anchor (error, panic, FAIL) and return failure block plus teardown tail (default: true)"),
@@ -184,15 +186,37 @@ export const actionHandlers = {
   get_job_logs: async (args) => {
     const { owner, repo } = normalizeRepoParams(args);
     const parsed = GetJobLogsSchema.parse(args);
+    let jobId = parsed.job_id;
+    let resolvedJobName = null;
+
+    if (!jobId && (parsed.run_id || parsed.workflow_run_id)) {
+      const runId = parsed.run_id || parsed.workflow_run_id;
+      const jobsRes = await githubRequest(`/repos/${owner}/${repo}/actions/runs/${runId}/jobs?per_page=50`);
+      const jobs = jobsRes.jobs || [];
+      const failedJob = jobs.find((j) => j.conclusion === "failure" || j.conclusion === "timed_out") ||
+                        jobs.find((j) => j.status === "completed") ||
+                        jobs[0];
+      if (!failedJob) {
+        throw new Error(`No jobs found for workflow run ${runId}`);
+      }
+      jobId = failedJob.id;
+      resolvedJobName = failedJob.name;
+    }
+
+    if (!jobId) {
+      throw new Error("Either 'job_id' or 'run_id' must be provided to get_job_logs.");
+    }
+
     const rawLogs = await githubRequest(
-      `/repos/${owner}/${repo}/actions/jobs/${parsed.job_id}/logs`,
+      `/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`,
       {
         redirect: "follow",
       },
       "text"
     );
     return {
-      job_id: parsed.job_id,
+      job_id: jobId,
+      ...(resolvedJobName ? { job_name: resolvedJobName } : {}),
       logs: extractSmartJobLog(rawLogs, {
         tail_lines: parsed.tail_lines,
         strip_ansi: parsed.strip_ansi,

@@ -8,27 +8,29 @@ A modern, 2026 AI-native Model Context Protocol (MCP) server for GitHub REST API
 
 ---
 
-## What makes v2 Unique: The 2026 5-Tool Hybrid Standard
+## What makes v2 Unique: The 2026 6-Tool Hybrid Standard
 
 In early MCP servers, exposing 50–100+ eager tool definitions flooded every LLM turn with thousands of redundant schema tokens ("System Prompt Tax") and degraded reasoning coherence.
 
-`@sumirati/mcp-github` solves this with a **5-Tool Hybrid Surface**:
-- **Glama TDQS Coherence Tier A (5/5)**: By exposing exactly 5 tools to the client, the server sits in the ideal 3–15 tool coherence sweet spot.
-- **Ultra-Lean System Prompt Tax**: Drops schema overhead from 23,112 tokens (92,447 B) down to **1,125 tokens (4,498 B)** (95.1% reduction), preserving context windows and maximizing LLM prompt-cache hits.
-- **Zero-Hop Hourly Drivers**: The 3 operations developers and agents use constantly (`get_file_contents`, `get_repository`, `get_commit`) remain eager tools for instant zero-hop execution.
-- **100% Platform Access on Demand**: The entire platform surface of **83 actions across 13 domains** is accessible on-demand via dynamic action discovery (`github_find_actions` $\rightarrow$ `github_execute_action`), delivering **91%–99% token savings** with default high-density Markdown tables and summaries (`format: "markdown" | "json"`).
+`@sumirati/mcp-github` solves this with a **6-Tool Hybrid Surface**:
+- **Glama TDQS Coherence Tier A (5/5)**: By exposing exactly 6 tools to the client, the server sits in the ideal 3–15 tool coherence sweet spot.
+- **Ultra-Lean System Prompt Tax**: Drops schema overhead from 23,800 tokens down to under **1,400 tokens** (>94% reduction), preserving context windows and maximizing LLM prompt-cache hits.
+- **Zero-Hop Hourly Drivers**: The 4 operations developers and agents use constantly (`get_file_contents`, `get_repository`, `get_commit`, and CI `get_job_logs`) remain eager tools for instant zero-hop execution.
+- **1-Turn CI Debugging**: Pass `run_id` directly to `get_job_logs` without knowing `job_id`—the server auto-locates the failing step and extracts the failure log trace in a single turn.
+- **100% Platform Access on Demand**: The entire platform surface of **85 actions across 13 domains** is accessible on-demand via dynamic action discovery (`github_find_actions` $\rightarrow$ `github_execute_action`), delivering **91%–99% token savings** with default high-density Markdown tables and summaries (`format: "markdown" | "json"`).
 - **Resilient Fallback**: If an agent directly invokes any catalog action name (e.g. `list_pull_requests`), the server dynamically executes it with full input validation and projection.
 
 ```text
-LLM Prompt Context (5-Tool Hybrid Surface):
+LLM Prompt Context (6-Tool Hybrid Surface):
 ├── 1. github_find_actions(query, [domain], [format])     [Meta Discovery]
 ├── 2. github_execute_action(action, params, [format])   [Meta Dynamic Execution]
 ├── 3. get_file_contents(owner, repo, path)               [Eager Daily Driver #1]
 ├── 4. get_repository(owner, repo)                        [Eager Daily Driver #2]
-└── 5. get_commit(owner, repo, ref)                       [Eager Daily Driver #3]
+├── 5. get_commit(owner, repo, ref)                       [Eager Daily Driver #3]
+└── 6. get_job_logs(owner, repo, [job_id], [run_id])      [Eager Daily Driver #4]
 
 Under the hood (Dynamic Registry):
-└── 83 Curated Actions across 13 Domains (grounded in GitHub REST API 2022-11-28)
+└── 85 Curated Actions across 13 Domains (grounded in GitHub REST API 2022-11-28)
 ```
 
 ---
@@ -38,7 +40,7 @@ Under the hood (Dynamic Registry):
 1. **Repositories & Branch Governance (`repositories`, 12 actions)**: Full repository lifecycle, branch management, branch protection rules (`get_branch_protection`), file reading (auto Base64-decoded, symbol outlines, line slicing), single-file commits, and forks.
 2. **Commits & Commit Statuses (`commits`, 6 actions)**: Commit history, token-capped commit diffs (`get_commit`), atomic multi-file commits via Git Trees API (`create_commit`, `push_files`), and commit status checks.
 3. **Pull Requests & Code Reviews (`pull-requests`, 11 actions)**: PR lifecycle (`create`, `update`, `merge`), review comments, inline diff reviews, and unified diff inspection with lockfile filtering.
-4. **Issues & Labels (`issues`, 8 actions)**: Issue tracking, upstream indexed filtering, conversation comments, and label management.
+4. **Issues & Labels (`issues`, 10 actions)**: Issue tracking, upstream indexed filtering, full-text search (`search_issues`), conversation comments (`get_issue_comment`), and label management.
 5. **Project Milestones (`milestones`, 4 actions)**: Milestone creation, progress tracking, and deadline management.
 6. **Collaborators & Permissions (`collaborators`, 4 actions)**: Audit and manage repository collaborators and permission levels.
 7. **Actions Variables & Secrets (`variables`, 6 actions)**: Manage repository Actions configuration variables and inspect secret metadata.
@@ -187,14 +189,16 @@ All 83 actions feature strict Zod input validation and 2-tier output projection:
 | `list_pull_request_reviews` | List formal code reviews (approvals, change requests, comment summaries) submitted on a pull request. Use to check reviewer decisions and approval gates before merging. | No |
 | `create_pull_request_review` | Submit a formal code review on a pull request with an approval decision (APPROVE, REQUEST_CHANGES, or COMMENT) and optional summary body or inline comments. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
 
-### 5. Issues & Labels (`issues` — 8 actions)
+### 5. Issues & Labels (`issues` — 10 actions)
 | Action | Description | Mutating? |
 | :--- | :--- | :---: |
 | `list_issues` | Search and filter repository issue tickets with upstream indexed parameters (state, labels, assignee, creator, mentioned, milestone, since) and capped pagination (max 100). Filters out pull requests. If the issue number is already known, prefer 'get_issue' for exact O(1) lookup. | No |
 | `get_issue` | Get full details of a specific issue ticket, including markdown body, assignees, milestone, state reason, and comment count. Use when investigating a bug report or reading issue specifications. | No |
+| `search_issues` | Search issues and pull requests across GitHub or within a repository using GitHub's issue search qualifiers (e.g. 'is:open author:username bug', 'repo:owner/repo label:security'). | No |
 | `create_issue` | Create a new issue ticket in a repository with optional labels, assignees, and milestone. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
 | `update_issue` | Update an existing issue's title, body, state ('open'/'closed'), state reason ('completed'/'not_planned'), labels, assignees, or milestone. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
 | `list_issue_comments` | List discussion comments on an issue ticket chronologically. Use to read conversation history, debugging updates, or user feedback on an issue. | No |
+| `get_issue_comment` | Get a specific issue or pull request comment by its comment_id. | No |
 | `create_issue_comment` | Add a markdown comment to an issue ticket. Use to reply to discussions, log progress, or provide resolution details. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
 | `list_labels` | List all labels configured in a repository with their names, descriptions, and hex color codes. Use to discover available tags before creating or updating issues. | No |
 | `create_label` | Create a new label in a repository with a name, description, and 6-character hex color code. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
@@ -299,17 +303,25 @@ Grounded strictly in official **GitHub REST API (`2022-11-28`)** response schema
 | **`get_file_contents` (`outline_only: true`)** | 3,589 tokens (14,355 B) | 331 tokens (1,323 B) | **314 tokens (1,255 B)** | **91.3% savings** |
 
 ### How Token Compression Works
-- **System Prompt Tax Reduction (95.1% savings)**: Shrinks MCP `ListTools` schema footprint from 83 full tool schemas (23,112 tokens / 92,447 B) down to the 5-tool hybrid surface (1,125 tokens / 4,498 B).
+- **System Prompt Tax Reduction (>94% savings)**: Shrinks MCP `ListTools` schema footprint from 85 full tool schemas down to the 6-tool hybrid surface (~1,400 tokens), preserving context windows and maximizing prompt-cache hits.
 - **Recursive Output Projection Filter (`projectOutput`)**: Automatically strips GitHub REST API v3 hypermedia template URLs (`*_url` RFC 6570 templates), `avatar_url`, `gravatar_id`, `node_id`, `site_admin`, `_links`, internal `api.github.com` self-links, and `null`/`""` fields.
-- **Smart Diff & Lockfile Truncation**: Commit and PR diffs automatically collapse dependency lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, `Cargo.lock`, `*.min.js`) via `ignore_lockfiles: true` by default. Pass `ignore_lockfiles: false` to inspect full lockfile diffs.
+- **Selective Field Projection (`fields: [...]`)**: Supported across issues, pull requests, commits, repositories, and releases to project only the requested fields in dynamic Markdown tables.
+- **Smart Diff & Lockfile Truncation**: Commit and PR diffs automatically collapse dependency lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, `Cargo.lock`, `bun.lock`, `bun.lockb`, `flake.lock`, `*.min.js`) via `ignore_lockfiles: true` by default. Pass `include_lockfiles: true` to inspect full lockfile diffs.
 - **Conservative Default Pagination**: All list actions default to `per_page: 10` (max: 100).
-- **Default High-Density Markdown Format**: Discovery (`github_find_actions`), execution (`github_execute_action`), and all 3 eager tools default to `format: "markdown"`.
+- **Default High-Density Markdown Format**: Discovery (`github_find_actions`), execution (`github_execute_action`), and all 4 eager tools default to `format: "markdown"`.
 - **Unified Diff Truncation**: PR (`max_lines`) and commit (`max_diff_lines`) diffs default to 400 lines.
-- **Safe Log Tailing**: CI workflow job logs extract the failure block and teardown tail (`tail_lines`, default: 100) with ANSI escape sequence stripping.
+- **Safe Log Tailing & 1-Turn CI Auto-Resolution**: CI workflow job logs extract the failure block and teardown tail (`tail_lines`, default: 100) with ANSI escape sequence stripping; pass `run_id` directly without knowing `job_id`.
 
 ---
 
 ## Roadmap
+
+### Completed in v2.3
+- [x] **Discovery Fast-Paths & Semantic Dispatch**: Embedded Fast-Path Action Reference table in instructions; `ACTION_ALIASES` mapping; curated top-16 daily drivers for empty discovery (`github_find_actions({})`).
+- [x] **4th Eager Daily Driver & 1-Turn CI Debugging**: Promoted `get_job_logs` to eager surface (6 tools total); 1-turn `run_id` auto-resolution of failing jobs.
+- [x] **High-Yield Token Optimizations**: Selective field projection (`fields: [...]`) across issues, PRs, commits, repos, releases; extended lockfile collapse (`bun.lock`, `bun.lockb`, `flake.lock`) with `include_lockfiles` override; latest release fallback for `get_release`.
+- [x] **Remote Repository Import**: Extended `CreateRepositorySchema` with `import_url` and `import_vcs`.
+- [x] **Zod Error Resilience & Parameter Normalization**: Dual compatibility for Zod 3 & 4 error objects (`error.issues || error.errors`); tolerant parameter parsing (`action` / `ActionName`, `params` / `parameters` / `Arguments` / `args`).
 
 ### Completed in v2.1
 - [x] Upstream indexed filtering & strict pagination caps (`state`, `labels`, `assignee`, `creator`, `mentioned`, `milestone`, `since`)

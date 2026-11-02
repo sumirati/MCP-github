@@ -37,7 +37,7 @@ proc.stdout.on("data", (data) => {
     } else if (msg.id === 2) {
       const toolCount = msg.result.tools.length;
       console.log(`[PASS] Received tools/list response with ${toolCount} tools`);
-      assert.strictEqual(toolCount, 5, `Expected exactly 5 tools, got ${toolCount}`);
+      assert.strictEqual(toolCount, 6, `Expected exactly 6 tools, got ${toolCount}`);
 
       const names = msg.result.tools.map((t) => t.name);
       console.log("       Exposed tools:", names.join(", "));
@@ -46,6 +46,7 @@ proc.stdout.on("data", (data) => {
       assert(names.includes("get_file_contents"), "Missing get_file_contents");
       assert(names.includes("get_repository"), "Missing get_repository");
       assert(names.includes("get_commit"), "Missing get_commit");
+      assert(names.includes("get_job_logs"), "Missing get_job_logs");
 
       // Test calling github_find_actions (default format: markdown)
       send({

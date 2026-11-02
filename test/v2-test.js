@@ -10,10 +10,10 @@ import {
 
 console.log("--- Starting @sumirati/mcp-github Architecture Validation ---");
 
-// 1. Catalog count check (exact: 83 actions across 13 domains)
+// 1. Catalog count check (exact: 85 actions across 13 domains)
 const catalogSize = ACTION_CATALOG.size;
 console.log(`[PASS] Total actions in catalog: ${catalogSize}`);
-assert.strictEqual(catalogSize, 83, `Expected exactly 83 actions, found ${catalogSize}`);
+assert.strictEqual(catalogSize, 85, `Expected exactly 85 actions, found ${catalogSize}`);
 
 // 2. Empty search domain breakdown
 const emptyResult = findActions("", "", "json");
@@ -37,7 +37,7 @@ assert(prResults.total_matches >= 3, "Expected at least 3 PR actions");
 // 5. Find actions - domain filtering
 const issueDomainResults = findActions("", "issues", "json");
 console.log(`[PASS] findActions(domain: 'issues', format: 'json') returned ${issueDomainResults.total_matches} actions`);
-assert.strictEqual(issueDomainResults.total_matches, 8, "Expected 8 issue actions");
+assert.strictEqual(issueDomainResults.total_matches, 10, "Expected 10 issue actions");
 
 // 6. Parameter summary formatting
 const createPR = prResults.actions.find((a) => a.action === "create_pull_request");
@@ -414,4 +414,4 @@ if (hasPublisher) {
   console.log("[SKIP] mcp-publisher not found in PATH, skipping live remote registry check");
 }
 
-console.log("\nALL @sumirati/mcp-github v2.2.0 CHECKS PASSED SUCCESSFULLY!");
+console.log("\nALL @sumirati/mcp-github v2.3.0 CHECKS PASSED SUCCESSFULLY!");

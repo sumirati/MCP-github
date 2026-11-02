@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { zodToJsonSchema, RepoParamsSchema, normalizeRepoParams } from "../schemas.js";
 import { githubRequest } from "../client.js";
-import { summarizeCommit, sliceDiff, isLockfile } from "../helpers.js";
+import { summarizeCommit, sliceDiff, isLockfile, filterFields } from "../helpers.js";
 
 export const ListCommitsSchema = RepoParamsSchema.extend({
   sha: z.string().optional().describe("SHA or branch to start listing commits from (default: repository default branch)"),
@@ -12,6 +12,7 @@ export const ListCommitsSchema = RepoParamsSchema.extend({
   with_message: z.boolean().optional().default(false).describe("If true, includes full multi-paragraph commit message body. Default is false (headline only) to conserve tokens."),
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of commits per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return (e.g. ['sha', 'short_sha', 'message', 'author'])"),
 });
 
 export const GetCommitSchema = RepoParamsSchema.extend({
@@ -19,6 +20,8 @@ export const GetCommitSchema = RepoParamsSchema.extend({
   path: z.string().optional().describe("Optional file path filter: only include diff and stats for this single file"),
   max_diff_lines: z.number().optional().default(400).describe("Maximum unified diff lines to return across files to conserve LLM context tokens (default: 400)"),
   ignore_lockfiles: z.boolean().optional().default(true).describe("If true, automatically collapses diffs for lockfiles and minified assets (default: true)"),
+  include_lockfiles: z.boolean().optional().describe("If true, includes full diffs for lockfiles (shorthand for ignore_lockfiles: false)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return"),
   format: z.enum(["json", "markdown"]).optional().default("markdown").describe("Output format: 'markdown' (default) or 'json'"),
 });
 
@@ -81,13 +84,41 @@ export const commitHandlers = {
     const res = await githubRequest(`/repos/${owner}/${repo}/commits?${q.toString()}`);
     const rawItems = Array.isArray(res) ? res : res.items || [];
     const items = rawItems.map((c) => summarizeCommit(c, { full_message: parsed.with_message }));
+    if (parsed.fields && parsed.fields.length > 0) {
+      const filtered = filterFields(items, parsed.fields);
+      filtered._fields = parsed.fields;
+      return res.pagination ? { pagination: res.pagination, commits: filtered } : filtered;
+    }
     return res.pagination ? { pagination: res.pagination, commits: items } : items;
   },
 
   get_commit: async (args) => {
     const { owner, repo } = normalizeRepoParams(args);
     const parsed = GetCommitSchema.parse(args);
-    const res = await githubRequest(`/repos/${owner}/${repo}/commits/${encodeURIComponent(parsed.ref)}`);
+    let res;
+    try {
+      res = await githubRequest(`/repos/${owner}/${repo}/commits/${encodeURIComponent(parsed.ref)}`);
+    } catch (err) {
+      // If 422 or 404 and ref looks like a tag, attempt tag ref lookup
+      if ((err.message?.includes("422") || err.message?.includes("404")) && !/^[0-9a-f]{40}$/i.test(parsed.ref)) {
+        try {
+          const cleanTag = parsed.ref.replace(/^refs\/tags\//, "");
+          const tagRef = await githubRequest(`/repos/${owner}/${repo}/git/ref/tags/${encodeURIComponent(cleanTag)}`);
+          let targetSha = tagRef.object?.sha;
+          if (tagRef.object?.type === "tag") {
+            const tagObj = await githubRequest(`/repos/${owner}/${repo}/git/tags/${targetSha}`);
+            targetSha = tagObj.object?.sha || targetSha;
+          }
+          if (targetSha) {
+            res = await githubRequest(`/repos/${owner}/${repo}/commits/${targetSha}`);
+          }
+        } catch {
+          // Re-throw original error if tag resolution fails
+          throw err;
+        }
+      }
+      if (!res) throw err;
+    }
 
     let files = res.files || [];
     const totalFilesCount = files.length;
@@ -99,11 +130,12 @@ export const commitHandlers = {
       files = files.slice(0, 10);
     }
 
+    const shouldCollapse = parsed.include_lockfiles === true ? false : parsed.ignore_lockfiles !== false;
     const filesManifest = files.map((f) => {
       let patch = null;
       if (f.patch) {
-        if (parsed.ignore_lockfiles !== false && isLockfile(f.filename)) {
-          patch = `[... Diff collapsed for lockfile: ${f.filename}. Pass ignore_lockfiles: false to view full diff ...]`;
+        if (shouldCollapse && isLockfile(f.filename)) {
+          patch = `[... Diff collapsed for lockfile: ${f.filename}. Pass include_lockfiles: true to view full diff ...]`;
         } else {
           patch = sliceDiff(f.patch, parsed.max_diff_lines);
         }
@@ -118,7 +150,7 @@ export const commitHandlers = {
       };
     });
 
-    return {
+    const commitSummary = {
       sha: res.sha,
       short_sha: res.sha ? res.sha.slice(0, 7) : null,
       message: res.commit?.message,
@@ -133,6 +165,11 @@ export const commitHandlers = {
       files: filesManifest,
       html_url: res.html_url,
     };
+
+    if (parsed.fields && parsed.fields.length > 0) {
+      return filterFields(commitSummary, parsed.fields);
+    }
+    return commitSummary;
   },
 
   create_commit: async (args) => {

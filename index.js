@@ -24,6 +24,10 @@ import {
   GetCommitSchema,
   commitHandlers,
 } from "./src/tools/commits.js";
+import {
+  GetJobLogsSchema,
+  actionHandlers,
+} from "./src/tools/actions.js";
 import { jsonToMarkdown } from "./src/helpers.js";
 
 // Meta Discovery & Execution Tool Schemas
@@ -66,8 +70,15 @@ const DEFAULT_FORMAT = process.env.MCP_OUTPUT_FORMAT === "json" ? "json" : "mark
 export const GithubExecuteActionSchema = z.object({
   action: z
     .string()
+    .optional()
     .describe(
       "Exact name of the GitHub action to execute (e.g. 'create_pull_request', 'list_issues', 'trigger_workflow', 'create_branch')"
+    ),
+  ActionName: z
+    .string()
+    .optional()
+    .describe(
+      "Alias for action (common LLM client convention)"
     ),
   params: z
     .record(z.any())
@@ -81,6 +92,18 @@ export const GithubExecuteActionSchema = z.object({
     .describe(
       "Alias for params (for cross-client compatibility)"
     ),
+  Arguments: z
+    .record(z.any())
+    .optional()
+    .describe(
+      "Alias for params (PascalCase convention from MCP specs/clients)"
+    ),
+  args: z
+    .record(z.any())
+    .optional()
+    .describe(
+      "Alias for params (shorthand convention)"
+    ),
   format: z
     .enum(["json", "markdown"])
     .optional()
@@ -88,13 +111,13 @@ export const GithubExecuteActionSchema = z.object({
     .describe("Output format: 'markdown' (default, token-optimized compact table/text for LLM) or 'json' (structured JSON)"),
 });
 
-// The 5-Tool Hybrid Architecture (2026 AI-Native Standard)
+// The 6-Tool Hybrid Architecture (2026 AI-Native Standard)
 const EAGER_TOOLS = [
   {
     name: "github_find_actions",
     title: "Find GitHub Actions",
     description:
-      `Search and discover available GitHub actions in the ${ACTION_CATALOG.size}-action catalog by keyword query or domain filter. Use this discovery tool first whenever you need to perform an action outside the 3 eager daily drivers (e.g. managing PRs, issues, releases, workflows, collaborators, webhooks, variables, security alerts). Returns matching action names, domain categories, mutating flags, descriptions, and parameter signatures so you can construct the call for github_execute_action.`,
+      `Search and discover available GitHub actions in the ${ACTION_CATALOG.size}-action catalog by keyword query or domain filter. Use this discovery tool first whenever you need to perform an action outside the 4 eager daily drivers (e.g. managing PRs, issues, releases, workflows, collaborators, webhooks, variables, security alerts). Returns matching action names, domain categories, mutating flags, descriptions, and parameter signatures so you can construct the call for github_execute_action.`,
     inputSchema: zodToJsonSchema(GithubFindActionsSchema),
     annotations: {
       readOnlyHint: true,
@@ -155,6 +178,19 @@ const EAGER_TOOLS = [
       openWorldHint: false,
     },
   },
+  {
+    name: "get_job_logs",
+    title: "Get Job Logs",
+    description:
+      "Get tail execution logs for a GitHub Actions workflow job or run. Supports 1-turn auto-resolution: pass run_id/workflow_run_id without knowing job_id to automatically locate the failing or in-progress job and extract its log trace. Output is token-optimized with timestamps stripped and failure traces extracted.",
+    inputSchema: zodToJsonSchema(GetJobLogsSchema),
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
 ];
 
 function formatResult(result, format = DEFAULT_FORMAT, actionName = undefined) {
@@ -194,7 +230,7 @@ function formatResult(result, format = DEFAULT_FORMAT, actionName = undefined) {
 const server = new Server(
   {
     name: "@sumirati/mcp-github",
-    version: "2.2.0",
+    version: "2.3.0",
   },
   {
     capabilities: {
@@ -233,19 +269,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
     if (name === "github_execute_action") {
       const parsed = GithubExecuteActionSchema.parse(args);
-      const actionParams = parsed.params || parsed.parameters || {};
-      const result = await executeAction(parsed.action, actionParams, { format: parsed.format });
-      return formatResult(result, parsed.format, parsed.action);
+      const actionName = parsed.action || parsed.ActionName;
+      if (!actionName) {
+        throw new Error("Missing required argument 'action' (or 'ActionName') in github_execute_action");
+      }
+      const actionParams = parsed.params || parsed.parameters || parsed.Arguments || parsed.args || {};
+      const result = await executeAction(actionName, actionParams, { format: parsed.format });
+      return formatResult(result, parsed.format, actionName);
     }
 
-    // Eager tools (get_file_contents, get_repository, get_commit) and direct catalog actions
+    // Eager daily drivers and direct catalog actions
     const requestedFormat = args?.format || DEFAULT_FORMAT;
     const result = await executeAction(name, args, { format: requestedFormat });
     return formatResult(result, requestedFormat, name);
   } catch (error) {
     if (error instanceof z.ZodError) {
+      const issues = error.issues || error.errors || [];
       throw new Error(
-        `Invalid arguments for '${name}': ${error.errors.map((e) => `${e.path.join(".")}: ${e.message}`).join(", ")}`
+        `Invalid arguments for '${name}': ${issues.map((e) => `${e.path.join(".")}: ${e.message}`).join(", ")}`
       );
     }
     throw error;
@@ -256,9 +297,9 @@ async function runServer() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   const modeStr = isReadOnly() ? " [READ-ONLY MODE: mutating actions disabled]" : "";
-  const legacyStr = shouldExposeAllTools() ? " [LEGACY MODE: all tools exposed]" : " [HYBRID 5-TOOL MODE]";
+  const legacyStr = shouldExposeAllTools() ? " [LEGACY MODE: all tools exposed]" : " [HYBRID 6-TOOL MODE]";
   console.error(
-    `GitHub MCP Server v2.2.0 running on stdio (${ACTION_CATALOG.size} actions in catalog)${modeStr}${legacyStr}`
+    `GitHub MCP Server v2.3.0 running on stdio (${ACTION_CATALOG.size} actions in catalog)${modeStr}${legacyStr}`
   );
 }
 

@@ -1,16 +1,18 @@
 import { z } from "zod";
 import { zodToJsonSchema, RepoParamsSchema, normalizeRepoParams } from "../schemas.js";
 import { githubRequest } from "../client.js";
-import { summarizeRelease } from "../helpers.js";
+import { summarizeRelease, filterFields } from "../helpers.js";
 
 export const ListReleasesSchema = RepoParamsSchema.extend({
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().optional().default(10).describe("Number of releases per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return (e.g. ['tag_name', 'name', 'published_at', 'html_url'])"),
 });
 
 export const GetReleaseSchema = RepoParamsSchema.extend({
   release_id: z.number().optional().describe("Release numeric identifier (e.g. 123456)"),
   tag: z.string().optional().describe("Release tag name (e.g. 'v1.1.0', alternative to release_id)"),
+  fields: z.array(z.string()).optional().describe("Selective field projection: array of specific fields to return"),
 });
 
 export const CreateReleaseSchema = RepoParamsSchema.extend({
@@ -74,6 +76,11 @@ export const releaseHandlers = {
     const res = await githubRequest(`/repos/${owner}/${repo}/releases?${q.toString()}`);
     const rawItems = Array.isArray(res) ? res : res.items || [];
     const items = rawItems.map(summarizeRelease);
+    if (parsed.fields && parsed.fields.length > 0) {
+      const filtered = filterFields(items, parsed.fields);
+      filtered._fields = parsed.fields;
+      return res.pagination ? { pagination: res.pagination, releases: filtered } : filtered;
+    }
     return res.pagination ? { pagination: res.pagination, releases: items } : items;
   },
 
@@ -86,10 +93,14 @@ export const releaseHandlers = {
     } else if (parsed.release_id) {
       endpoint = `/repos/${owner}/${repo}/releases/${parsed.release_id}`;
     } else {
-      throw new Error("Either 'release_id' or 'tag' must be provided to get_release.");
+      endpoint = `/repos/${owner}/${repo}/releases/latest`;
     }
     const res = await githubRequest(endpoint);
-    return summarizeRelease(res);
+    const summarized = summarizeRelease(res);
+    if (parsed.fields && parsed.fields.length > 0) {
+      return filterFields(summarized, parsed.fields);
+    }
+    return summarized;
   },
 
   create_release: async (args) => {
