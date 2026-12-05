@@ -20,7 +20,7 @@ export const CreateTeamSchema = z.object({
   name: z.string().describe("The name of the team (e.g. 'Core Developers' or 'Platform Team')"),
   description: z.string().optional().describe("A short description of the team's purpose"),
   privacy: z.enum(["secret", "closed"]).optional().default("closed").describe("Privacy level: 'closed' (visible to org members) or 'secret' (only visible to team members; cannot be used with parent_team_id). Default: 'closed'"),
-  permission: z.enum(["pull", "push"]).optional().default("pull").describe("Default repository permission for team members: 'pull' or 'push' (default: 'pull')"),
+  permission: z.enum(["pull", "push"]).optional().describe("Default repository permission for team members: 'pull' or 'push' (deprecated upstream in favor of repository permissions API)"),
   parent_team_id: z.number().optional().describe("Parent team numeric ID to create this team as a nested child team"),
 });
 
@@ -85,6 +85,7 @@ export const userHandlers = {
       githubRequest("/rate_limit").catch(() => null),
     ]);
     const latencyMs = Date.now() - startTime;
+    const coreRate = rateLimitRes?.resources?.core || rateLimitRes?.rate;
     return {
       status: "healthy",
       api_latency_ms: latencyMs,
@@ -96,12 +97,12 @@ export const userHandlers = {
         type: userRes.type,
         plan: userRes.plan?.name,
       },
-      rate_limit: rateLimitRes?.rate
+      rate_limit: coreRate
         ? {
-            limit: rateLimitRes.rate.limit,
-            remaining: rateLimitRes.rate.remaining,
-            reset: new Date(rateLimitRes.rate.reset * 1000).toISOString(),
-            used: rateLimitRes.rate.used,
+            limit: coreRate.limit,
+            remaining: coreRate.remaining,
+            reset: new Date(coreRate.reset * 1000).toISOString(),
+            used: coreRate.used,
           }
         : null,
     };
@@ -148,7 +149,7 @@ export const userHandlers = {
       name: parsed.name,
       ...(parsed.description ? { description: parsed.description } : {}),
       privacy: effectivePrivacy,
-      permission: parsed.permission,
+      ...(parsed.permission ? { permission: parsed.permission } : {}),
       ...(parsed.parent_team_id !== undefined ? { parent_team_id: parsed.parent_team_id } : {}),
     };
     const res = await githubRequest(`/orgs/${encodeURIComponent(parsed.org)}/teams`, {

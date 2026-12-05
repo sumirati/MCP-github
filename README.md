@@ -192,13 +192,13 @@ All 83 actions feature strict Zod input validation and 2-tier output projection:
 ### 5. Issues & Labels (`issues` — 10 actions)
 | Action | Description | Mutating? |
 | :--- | :--- | :---: |
-| `list_issues` | Search and filter repository issue tickets with upstream indexed parameters (state, labels, assignee, creator, mentioned, milestone, since) and capped pagination (max 100). Filters out pull requests. If the issue number is already known, prefer 'get_issue' for exact O(1) lookup. | No |
-| `get_issue` | Get full details of a specific issue ticket, including markdown body, assignees, milestone, state reason, and comment count. Use when investigating a bug report or reading issue specifications. | No |
-| `search_issues` | Search issues and pull requests across GitHub or within a repository using GitHub's issue search qualifiers (e.g. 'is:open author:username bug', 'repo:owner/repo label:security'). | No |
+| `list_issues` | Search and filter repository issue tickets with upstream indexed parameters (state, labels, assignee, creator, mentioned, milestone, since), selective field projection (fields: [...]), and capped pagination (max 100). Filters out pull requests. If the issue number is already known, prefer 'get_issue' for exact O(1) lookup. | No |
+| `search_issues` | Search issues and pull requests across GitHub or within a repository using GitHub's issue search qualifiers (e.g. 'is:open author:username bug', 'repo:owner/repo label:security'). Supports selective field projection (fields: [...]). | No |
+| `get_issue` | Get full details of a specific issue ticket, including markdown body, assignees, milestone, state reason, and comment count. Supports selective field projection (fields: [...]). Use when investigating a bug report or reading issue specifications. | No |
 | `create_issue` | Create a new issue ticket in a repository with optional labels, assignees, and milestone. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
-| `update_issue` | Update an existing issue's title, body, state ('open'/'closed'), state reason ('completed'/'not_planned'), labels, assignees, or milestone. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
+| `update_issue` | Update an existing issue's title, body, state ('open'/'closed'), state reason ('completed'/'not_planned'/'duplicate'/'reopened'), duplicate_issue_id, labels, assignees, or milestone. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
 | `list_issue_comments` | List discussion comments on an issue ticket chronologically. Use to read conversation history, debugging updates, or user feedback on an issue. | No |
-| `get_issue_comment` | Get a specific issue or pull request comment by its comment_id. | No |
+| `get_issue_comment` | Retrieve a specific issue comment by its numeric comment ID. Use when inspecting a direct discussion note or review reference. | No |
 | `create_issue_comment` | Add a markdown comment to an issue ticket. Use to reply to discussions, log progress, or provide resolution details. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |
 | `list_labels` | List all labels configured in a repository with their names, descriptions, and hex color codes. Use to discover available tags before creating or updating issues. | No |
 | `create_label` | Create a new label in a repository with a name, description, and 6-character hex color code. Requires write permissions and GITHUB_READ_ONLY=false. | **Yes** |

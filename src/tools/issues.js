@@ -48,7 +48,8 @@ export const UpdateIssueSchema = RepoParamsSchema.extend({
   title: z.string().optional().describe("Updated title for the issue"),
   body: z.string().optional().describe("Updated description markdown text"),
   state: z.enum(["open", "closed"]).optional().describe("New state: 'open' or 'closed'"),
-  state_reason: z.enum(["completed", "not_planned", "reopened"]).optional().describe("Reason for closing or reopening: 'completed', 'not_planned', or 'reopened'"),
+  state_reason: z.enum(["completed", "not_planned", "duplicate", "reopened"]).optional().describe("Reason for closing or reopening: 'completed', 'not_planned', 'duplicate', or 'reopened'"),
+  duplicate_issue_id: z.number().optional().describe("The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with state_reason: 'duplicate'"),
   assignees: z.array(z.string()).optional().describe("Updated array of assigned usernames (replaces existing assignees)"),
   labels: z.union([z.string(), z.array(z.string())]).optional().describe("Updated array of label names (replaces existing labels)"),
   milestone: z.number().nullable().optional().describe("Milestone number to associate, or null to remove milestone association"),
@@ -104,7 +105,7 @@ export const issueTools = [
   },
   {
     name: "update_issue",
-    description: "Update an existing issue's title, body, state ('open'/'closed'), state reason ('completed'/'not_planned'), labels, assignees, or milestone. Requires write permissions and GITHUB_READ_ONLY=false.",
+    description: "Update an existing issue's title, body, state ('open'/'closed'), state reason ('completed'/'not_planned'/'duplicate'/'reopened'), duplicate_issue_id, labels, assignees, or milestone. Requires write permissions and GITHUB_READ_ONLY=false.",
     inputSchema: zodToJsonSchema(UpdateIssueSchema),
     mutating: true,
   },
@@ -234,6 +235,7 @@ export const issueHandlers = {
     if (parsed.body !== undefined) body.body = parsed.body;
     if (parsed.state !== undefined) body.state = parsed.state;
     if (parsed.state_reason !== undefined) body.state_reason = parsed.state_reason;
+    if (parsed.duplicate_issue_id !== undefined) body.duplicate_issue_id = parsed.duplicate_issue_id;
     if (parsed.assignees !== undefined) body.assignees = parsed.assignees;
     if (parsed.milestone !== undefined) body.milestone = parsed.milestone;
     if (parsed.labels !== undefined) {
